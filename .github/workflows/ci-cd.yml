@@ -1,0 +1,71 @@
+
+name: Java Application CI/CD
+
+on:
+  pull_request:
+    branches:
+      - main
+
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and Test Java Application
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Maven Build
+        run: mvn clean package
+
+      - name: Run Tests
+        run: mvn test
+
+      - name: Validate JAR
+        run: |
+          test -f target/employee-management-1.0.0.jar
+          echo "JAR validation successful"
+
+      - name: Build Docker Image
+        run: |
+          docker build -t employee-management:${{ github.sha }} .
+
+      - name: Validate Docker Image
+        run: |
+          docker image inspect employee-management:${{ github.sha }}
+
+      - name: Login to Nexus
+        if: github.event_name == 'push'
+        env:
+          NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+          NEXUS_USERNAME: ${{ secrets.NEXUS_USERNAME }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+        run: |
+          echo "$NEXUS_PASSWORD" | docker login "$NEXUS_REGISTRY" \
+            -u "$NEXUS_USERNAME" --password-stdin
+
+      - name: Push Image to Nexus
+        if: github.event_name == 'push'
+        env:
+          NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+        run: |
+          IMAGE="$NEXUS_REGISTRY/employee-management"
+
+          docker tag employee-management:${{ github.sha }} \
+            "$IMAGE:${{ github.sha }}"
+
+          docker push "$IMAGE:${{ github.sha }}"
