@@ -1,6 +1,4 @@
-cd ~/Music/FLM/employee-management
 
-cat > .github/workflows/ci-cd.yml <<'EOF'
 name: Java Application CI/CD
 
 'on':
@@ -35,6 +33,7 @@ jobs:
 
       - name: Validate JAR
         run: |
+          ls -lh target/
           test -f target/employee-management-1.0.0.jar
           echo "JAR file generated successfully"
 
@@ -49,7 +48,13 @@ jobs:
         env:
           NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
         run: |
+          if [ -z "$NEXUS_REGISTRY" ]; then
+            echo "NEXUS_REGISTRY secret is missing"
+            exit 1
+          fi
+
           sudo mkdir -p /etc/docker
+
           if [ ! -f /etc/docker/daemon.json ]; then
             echo '{}' | sudo tee /etc/docker/daemon.json
           fi
@@ -90,4 +95,3 @@ jobs:
         run: |
           docker push "$NEXUS_REGISTRY/employee-management:${{ github.sha }}"
           docker push "$NEXUS_REGISTRY/employee-management:latest"
-EOF
