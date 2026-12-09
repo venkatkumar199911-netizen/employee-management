@@ -1,0 +1,93 @@
+cd ~/Music/FLM/employee-management
+
+cat > .github/workflows/ci-cd.yml <<'EOF'
+name: Java Application CI/CD
+
+'on':
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-and-push:
+    name: Build, Test and Push to Nexus
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Maven Build and Test
+        run: mvn -B clean verify
+
+      - name: Validate JAR
+        run: |
+          test -f target/employee-management-1.0.0.jar
+          echo "JAR file generated successfully"
+
+      - name: Build Docker Image
+        run: |
+          docker build \
+            -t employee-management:${{ github.sha }} \
+            -t employee-management:latest .
+
+      - name: Configure Docker Insecure Registry
+        if: github.event_name == 'push'
+        env:
+          NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+        run: |
+          sudo mkdir -p /etc/docker
+          if [ ! -f /etc/docker/daemon.json ]; then
+            echo '{}' | sudo tee /etc/docker/daemon.json
+          fi
+
+          sudo jq --arg registry "$NEXUS_REGISTRY" \
+            '.["insecure-registries"] = ((.["insecure-registries"] // []) + [$registry] | unique)' \
+            /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.tmp
+
+          sudo mv /etc/docker/daemon.json.tmp /etc/docker/daemon.json
+          sudo systemctl restart docker
+
+      - name: Login to Nexus
+        if: github.event_name == 'push'
+        env:
+          NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+          NEXUS_USERNAME: ${{ secrets.NEXUS_USERNAME }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+        run: |
+          echo "$NEXUS_PASSWORD" | docker login "$NEXUS_REGISTRY" \
+            --username "$NEXUS_USERNAME" \
+            --password-stdin
+
+      - name: Tag Docker Image
+        if: github.event_name == 'push'
+        env:
+          NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+        run: |
+          docker tag employee-management:${{ github.sha }} \
+            "$NEXUS_REGISTRY/employee-management:${{ github.sha }}"
+
+          docker tag employee-management:latest \
+            "$NEXUS_REGISTRY/employee-management:latest"
+
+      - name: Push Image to Nexus
+        if: github.event_name == 'push'
+        env:
+          NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+        run: |
+          docker push "$NEXUS_REGISTRY/employee-management:${{ github.sha }}"
+          docker push "$NEXUS_REGISTRY/employee-management:latest"
+EOF
