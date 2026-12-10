@@ -18,9 +18,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Checkout source code
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
+      # 2. Setup Java
       - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
@@ -28,36 +30,84 @@ jobs:
           java-version: '17'
           cache: maven
 
+      # 3. Maven build and test
       - name: Maven Build and Test
         run: mvn -B clean verify
 
+      # 4. Validate JAR
       - name: Validate JAR
         run: |
           test -f target/employee-management-1.0.0.jar
           ls -lh target/employee-management-1.0.0.jar
 
+      # 5. Build Docker image
       - name: Build Docker Image
         run: |
           docker build \
             -t employee-management:${{ github.sha }} \
             -t employee-management:latest .
 
+      # 6. Validate Docker image
       - name: Validate Docker Image
         run: |
           docker image inspect employee-management:${{ github.sha }}
 
+      # 7. Configure Docker insecure registry (main push only)
       - name: Configure Docker Insecure Registry
         if: github.event_name == 'push'
         env:
           NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
         run: |
+          set -e
+
+          if [ -z "$NEXUS_REGISTRY" ]; then
+            echo "NEXUS_REGISTRY secret is empty"
+            exit 1
+          fi
+
+          if [[ "$NEXUS_REGISTRY" == *"://"* ]]; then
+            echo "Use IP:PORT only. Do not include HTTP or HTTPS."
+            exit 1
+          fi
+
           sudo mkdir -p /etc/docker
 
-          echo '{"insecure-registries":["'"$NEXUS_REGISTRY"'"]}' \
+          echo "{\"insecure-registries\":[\"$NEXUS_REGISTRY\"]}" \
             | sudo tee /etc/docker/daemon.json
 
           sudo systemctl restart docker
 
+          echo "Docker registry configuration:"
+          docker info | grep -A 5 "Insecure Registries"
+
+      # 8. Test Nexus connectivity (main push only)
+      - name: Test Nexus Connectivity
+        if: github.event_name == 'push'
+        env:
+          NEXUS_REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+        run: |
+          set -e
+
+          echo "Checking Nexus registry connectivity..."
+
+          HTTP_CODE=$(curl -sS \
+            --connect-timeout 15 \
+            --max-time 30 \
+            -o /tmp/nexus-response \
+            -w "%{http_code}" \
+            "http://${NEXUS_REGISTRY}/v2/")
+
+          echo "Nexus HTTP response: $HTTP_CODE"
+
+          if [[ "$HTTP_CODE" != "200" && "$HTTP_CODE" != "401" ]]; then
+            echo "Cannot access Nexus Docker registry."
+            cat /tmp/nexus-response
+            exit 1
+          fi
+
+          echo "Nexus registry is reachable."
+
+      # 9. Login to Nexus (main push only)
       - name: Login to Nexus
         if: github.event_name == 'push'
         env:
@@ -69,6 +119,7 @@ jobs:
             --username "$NEXUS_USERNAME" \
             --password-stdin
 
+      # 10. Tag Docker image (main push only)
       - name: Tag Docker Image
         if: github.event_name == 'push'
         env:
@@ -80,6 +131,7 @@ jobs:
           docker tag employee-management:latest \
             "$NEXUS_REGISTRY/employee-management:latest"
 
+      # 11. Push Docker image to Nexus (main push only)
       - name: Push Docker Image to Nexus
         if: github.event_name == 'push'
         env:
