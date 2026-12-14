@@ -22,6 +22,7 @@ public class Employee {
     public Employee(String name, String email, String department) {
         this.name = name;
         this.email = email;
+        this.rollno = rollno;
         this.department = department;
     }
 
